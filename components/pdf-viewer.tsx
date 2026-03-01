@@ -621,7 +621,7 @@ export function PdfViewer({ file, onClose }: PdfViewerProps) {
                   scale={zoom}
                   renderTextLayer={true}
                   renderAnnotationLayer={false}
-                  className="shadow-lg"
+                  className="shadow-lg relative"
                 >
                   <HighlightOverlay
                     highlights={currentPageHighlights}
@@ -651,6 +651,30 @@ export function PdfViewer({ file, onClose }: PdfViewerProps) {
                       ))}
                     </div>
                   )}
+                  <div className="absolute bottom-3 right-3 flex items-center gap-1 z-[7] pointer-events-auto">
+                    <Button
+                      variant="secondary"
+                      size="icon"
+                      className="h-9 w-9 shadow-md bg-background/95 hover:bg-background border"
+                      onClick={() => changePage(-1)}
+                      disabled={currentPage <= 1 || isLoading}
+                      title="Trang trước"
+                      aria-label="Trang trước"
+                    >
+                      <ChevronLeft className="h-4 w-4" />
+                    </Button>
+                    <Button
+                      variant="secondary"
+                      size="icon"
+                      className="h-9 w-9 shadow-md bg-background/95 hover:bg-background border"
+                      onClick={() => changePage(1)}
+                      disabled={currentPage >= numPages || isLoading}
+                      title="Trang sau"
+                      aria-label="Trang sau"
+                    >
+                      <ChevronRight className="h-4 w-4" />
+                    </Button>
+                  </div>
                 </Page>
               </Document>
               <NotesOverlay
