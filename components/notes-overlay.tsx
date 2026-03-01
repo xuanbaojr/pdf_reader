@@ -1,8 +1,8 @@
 'use client'
 
 import { useState, useRef, useEffect } from 'react'
-import { PdfNote, NoteSubsection } from '@/types/pdf'
-import { Trash2, Plus } from 'lucide-react'
+import { PdfNote, NoteSubsection, SubnoteComment } from '@/types/pdf'
+import { Trash2, Plus, MessageSquarePlus } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 
 interface NotesOverlayProps {
@@ -26,7 +26,10 @@ export function NotesOverlay({ notes, onSave, onDelete, openNoteId, onClearOpenN
   const [editingNoteId, setEditingNoteId] = useState<string | null>(null)
   const [editingSubsectionId, setEditingSubsectionId] = useState<string | null>(null)
   const [editContent, setEditContent] = useState('')
+  const [addingCommentForSubsectionId, setAddingCommentForSubsectionId] = useState<string | null>(null)
+  const [newCommentText, setNewCommentText] = useState('')
   const textareaRef = useRef<HTMLTextAreaElement>(null)
+  const commentInputRef = useRef<HTMLTextAreaElement>(null)
 
   const editingNote = notes.find((n) => n.id === editingNoteId)
   const editingSubsection = editingNote?.subsections.find((s) => s.id === editingSubsectionId)
@@ -91,6 +94,7 @@ export function NotesOverlay({ notes, onSave, onDelete, openNoteId, onClearOpenN
     onDelete(editingNote.id)
     setEditingNoteId(null)
     setEditingSubsectionId(null)
+    setAddingCommentForSubsectionId(null)
   }
 
   const handleCloseEditor = () => {
@@ -99,6 +103,43 @@ export function NotesOverlay({ notes, onSave, onDelete, openNoteId, onClearOpenN
     }
     setEditingNoteId(null)
     setEditingSubsectionId(null)
+    setAddingCommentForSubsectionId(null)
+    setNewCommentText('')
+  }
+
+  const handleStartAddComment = (subId: string) => {
+    setAddingCommentForSubsectionId(subId)
+    setNewCommentText('')
+    setTimeout(() => commentInputRef.current?.focus(), 0)
+  }
+
+  const handleSaveNewComment = () => {
+    if (!editingNote || !addingCommentForSubsectionId) return
+    const sub = editingNote.subsections.find((s) => s.id === addingCommentForSubsectionId)
+    if (!sub) return
+    const comment: SubnoteComment = {
+      id: `${sub.id}-c${Date.now()}`,
+      content: newCommentText.trim(),
+      savedAt: new Date(),
+    }
+    const comments = [...(sub.comments || []), comment]
+    const newSubsections = editingNote.subsections.map((s) =>
+      s.id === addingCommentForSubsectionId ? { ...s, comments } : s
+    )
+    onSave({ ...editingNote, subsections: newSubsections })
+    setAddingCommentForSubsectionId(null)
+    setNewCommentText('')
+  }
+
+  const handleDeleteSubnoteComment = (subsectionId: string, commentId: string) => {
+    if (!editingNote) return
+    const sub = editingNote.subsections.find((s) => s.id === subsectionId)
+    if (!sub?.comments) return
+    const comments = sub.comments.filter((c) => c.id !== commentId)
+    const newSubsections = editingNote.subsections.map((s) =>
+      s.id === subsectionId ? { ...s, comments } : s
+    )
+    onSave({ ...editingNote, subsections: newSubsections })
   }
 
   if (notes.length === 0) return null
@@ -164,6 +205,9 @@ export function NotesOverlay({ notes, onSave, onDelete, openNoteId, onClearOpenN
                 <div className="space-y-3 max-h-[50vh] overflow-y-auto">
                   {note.subsections.map((sub) => {
                     const isThisEditing = editingSubsectionId === sub.id
+                    const isSubnoteSelected = isThisEditing
+                    const subComments = sub.comments || []
+                    const isAddingComment = addingCommentForSubsectionId === sub.id
                     return (
                       <div key={sub.id} className="relative group">
                         {isThisEditing ? (
@@ -190,6 +234,68 @@ export function NotesOverlay({ notes, onSave, onDelete, openNoteId, onClearOpenN
                           <span className="absolute left-0 top-full mt-0.5 opacity-0 group-hover:opacity-100 transition-opacity bg-muted text-muted-foreground text-xs px-2 py-0.5 rounded shadow z-10 whitespace-nowrap pointer-events-none">
                             Saved: {formatSavedDate(sub.savedAt)}
                           </span>
+                        )}
+                        {/* Subnote comments: show when this subnote is selected (clicked) */}
+                        {isSubnoteSelected && (
+                          <div className="mt-2 pl-2 border-l-2 border-muted space-y-2" onClick={(e) => e.stopPropagation()}>
+                            {subComments.length > 0 && (
+                              <div className="space-y-1">
+                                <p className="text-xs font-medium text-muted-foreground">Comments</p>
+                                {subComments.map((c) => (
+                                  <div key={c.id} className="flex items-start gap-1 text-sm bg-muted/50 rounded p-2">
+                                    <span className="flex-1 whitespace-pre-wrap break-words">{c.content}</span>
+                                    <span className="text-xs text-muted-foreground shrink-0">{formatSavedDate(c.savedAt)}</span>
+                                    <Button
+                                      type="button"
+                                      variant="ghost"
+                                      size="icon"
+                                      className="h-6 w-6 shrink-0 text-destructive hover:text-destructive"
+                                      onClick={() => handleDeleteSubnoteComment(sub.id, c.id)}
+                                      aria-label="Delete comment"
+                                    >
+                                      <Trash2 className="h-3 w-3" />
+                                    </Button>
+                                  </div>
+                                ))}
+                              </div>
+                            )}
+                            {isAddingComment ? (
+                              <div className="space-y-1">
+                                <textarea
+                                  ref={commentInputRef}
+                                  value={newCommentText}
+                                  onChange={(e) => setNewCommentText(e.target.value)}
+                                  placeholder="Write a comment..."
+                                  className="w-full min-h-[60px] p-2 text-sm border rounded-md resize-y focus:outline-none focus:ring-2 focus:ring-primary"
+                                  rows={2}
+                                />
+                                <div className="flex gap-1">
+                                  <Button type="button" size="sm" onClick={handleSaveNewComment}>
+                                    Save comment
+                                  </Button>
+                                  <Button
+                                    type="button"
+                                    variant="ghost"
+                                    size="sm"
+                                    onClick={() => { setAddingCommentForSubsectionId(null); setNewCommentText('') }}
+                                  >
+                                    Cancel
+                                  </Button>
+                                </div>
+                              </div>
+                            ) : (
+                              <Button
+                                type="button"
+                                variant="ghost"
+                                size="sm"
+                                className="text-muted-foreground"
+                                onClick={() => handleStartAddComment(sub.id)}
+                              >
+                                <MessageSquarePlus className="h-4 w-4 mr-1" />
+                                Add comment
+                              </Button>
+                            )}
+                          </div>
                         )}
                       </div>
                     )

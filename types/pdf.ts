@@ -25,10 +25,17 @@ export interface TextHighlight {
   createdAt: Date
 }
 
+export interface SubnoteComment {
+  id: string
+  content: string
+  savedAt: Date
+}
+
 export interface NoteSubsection {
   id: string
   content: string
   savedAt: Date
+  comments?: SubnoteComment[]
 }
 
 export interface PdfNote {

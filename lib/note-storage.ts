@@ -1,4 +1,4 @@
-import { PdfNote, NoteSubsection } from '@/types/pdf'
+import { PdfNote, NoteSubsection, SubnoteComment } from '@/types/pdf'
 
 const STORAGE_KEY_PREFIX = 'pdf-notes:'
 
@@ -6,13 +6,23 @@ function getStorageKey(fileId: string): string {
   return `${STORAGE_KEY_PREFIX}${fileId}`
 }
 
-function normalizeNote(n: PdfNote & { createdAt: string; subsections?: (NoteSubsection & { savedAt: string })[]; content?: string }): PdfNote {
+type RawSubsection = NoteSubsection & { savedAt: string; comments?: (SubnoteComment & { savedAt: string })[] }
+
+function normalizeNote(n: PdfNote & { createdAt: string; subsections?: RawSubsection[]; content?: string }): PdfNote {
   const createdAt = new Date(n.createdAt)
-  let subsections: NoteSubsection[] = (n.subsections || []).map((s) => ({
-    id: s.id,
-    content: s.content,
-    savedAt: new Date(s.savedAt),
-  }))
+  let subsections: NoteSubsection[] = (n.subsections || []).map((s) => {
+    const comments: SubnoteComment[] = (s.comments || []).map((c) => ({
+      id: c.id,
+      content: c.content,
+      savedAt: new Date(c.savedAt),
+    }))
+    return {
+      id: s.id,
+      content: s.content,
+      savedAt: new Date(s.savedAt),
+      ...(comments.length > 0 ? { comments } : {}),
+    }
+  })
   if (subsections.length === 0 && n.content !== undefined) {
     subsections = [
       { id: `${n.id}-0`, content: n.content, savedAt: createdAt },
