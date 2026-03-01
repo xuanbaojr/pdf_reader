@@ -62,3 +62,41 @@
 .cursor-highlighter-pen * {
   cursor: inherit !important;
 }
+
+/* Sticky note (post-it) style */
+.sticky-note {
+  position: relative;
+  background: linear-gradient(135deg, #fef9c3 0%, #fef08a 50%, #fde047 100%);
+  box-shadow:
+    2px 4px 12px rgba(0, 0, 0, 0.12),
+    -1px 1px 2px rgba(0, 0, 0, 0.06);
+  border-radius: 2px;
+  border: 1px solid rgba(253, 224, 71, 0.6);
+  overflow: visible;
+}
+
+.sticky-note::before {
+  content: '';
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  width: 28px;
+  height: 28px;
+  background: linear-gradient(225deg, rgba(0, 0, 0, 0.08) 0%, rgba(0, 0, 0, 0.02) 50%, transparent 55%);
+  border-radius: 0 0 0 100%;
+  pointer-events: none;
+}
+
+.sticky-note-pin {
+  position: absolute;
+  top: 8px;
+  right: 10px;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 30% 30%, #f87171, #dc2626 40%, #b91c1c);
+  box-shadow:
+    0 1px 3px rgba(0, 0, 0, 0.35),
+    inset -1px -1px 2px rgba(0, 0, 0, 0.2),
+    inset 1px 1px 1px rgba(255, 255, 255, 0.3);
+}
