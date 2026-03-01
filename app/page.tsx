@@ -1,17 +1,43 @@
 'use client'
 
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useCallback } from 'react'
 import { FileText } from 'lucide-react'
 import { PdfUploader } from '@/components/pdf-uploader'
 import { PdfViewer } from '@/components/pdf-viewer'
 import { UploadedFile } from '@/types/pdf'
 
 export default function Home() {
-  const [uploadedFiles, setUploadedFiles] = useState<UploadedFile[]>([])
+  const [fileList, setFileList] = useState<UploadedFile[]>([])
   const [selectedFile, setSelectedFile] = useState<UploadedFile | null>(null)
+  const [loadingFiles, setLoadingFiles] = useState(true)
+
+  const fetchFileList = useCallback(async () => {
+    try {
+      const res = await fetch('/api/list-files')
+      if (!res.ok) return
+      const data = await res.json()
+      const files: UploadedFile[] = (data.files || []).map(
+        (f: { filename: string; size: number; uploadedAt: string }) => ({
+          id: f.filename.replace(/\.pdf$/i, ''),
+          name: f.filename,
+          url: `/api/files/${f.filename}`,
+          size: f.size,
+          uploadedAt: new Date(f.uploadedAt),
+        })
+      )
+      setFileList(files)
+    } catch {
+      setFileList([])
+    } finally {
+      setLoadingFiles(false)
+    }
+  }, [])
 
   useEffect(() => {
-    // Listen for custom event from PdfUploader
+    fetchFileList()
+  }, [fetchFileList])
+
+  useEffect(() => {
     const handleSelectPdf = (e: CustomEvent<UploadedFile>) => {
       setSelectedFile(e.detail)
     }
@@ -24,7 +50,7 @@ export default function Home() {
   }, [])
 
   const handleFileUploaded = (file: UploadedFile) => {
-    setUploadedFiles(prev => [file, ...prev])
+    setFileList((prev) => [file, ...prev.filter((f) => f.id !== file.id)])
     setSelectedFile(file)
   }
 
@@ -50,8 +76,10 @@ export default function Home() {
           {/* Sidebar - Uploader and file list */}
           <div className="lg:col-span-1 overflow-auto">
             <PdfUploader
+              fileList={fileList}
+              loadingFiles={loadingFiles}
               onFileUploaded={handleFileUploaded}
-              uploadedFiles={uploadedFiles}
+              onRefreshFileList={fetchFileList}
             />
           </div>
 

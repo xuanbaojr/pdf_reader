@@ -1,7 +1,7 @@
 'use client'
 
 import { useState, useCallback } from 'react'
-import { Upload, FileText, X, CheckCircle2 } from 'lucide-react'
+import { Upload, FileText, X, CheckCircle2, Loader2 } from 'lucide-react'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import { Progress } from '@/components/ui/progress'
@@ -10,11 +10,13 @@ import { UploadedFile, UploadProgress } from '@/types/pdf'
 import { formatFileSize } from '@/lib/utils'
 
 interface PdfUploaderProps {
+  fileList: UploadedFile[]
+  loadingFiles: boolean
   onFileUploaded: (file: UploadedFile) => void
-  uploadedFiles: UploadedFile[]
+  onRefreshFileList: () => void
 }
 
-export function PdfUploader({ onFileUploaded, uploadedFiles }: PdfUploaderProps) {
+export function PdfUploader({ fileList, loadingFiles, onFileUploaded, onRefreshFileList }: PdfUploaderProps) {
   const [isDragging, setIsDragging] = useState(false)
   const [uploadProgress, setUploadProgress] = useState<UploadProgress | null>(null)
 
@@ -29,7 +31,6 @@ export function PdfUploader({ onFileUploaded, uploadedFiles }: PdfUploaderProps)
     formData.append('file', file)
 
     try {
-      // Simulate progress
       const progressInterval = setInterval(() => {
         setUploadProgress(prev => {
           if (!prev || prev.progress >= 90) {
@@ -61,8 +62,8 @@ export function PdfUploader({ onFileUploaded, uploadedFiles }: PdfUploaderProps)
       })
 
       onFileUploaded(data.file)
+      onRefreshFileList()
 
-      // Reset progress after a delay
       setTimeout(() => {
         setUploadProgress(null)
       }, 2000)
@@ -74,12 +75,11 @@ export function PdfUploader({ onFileUploaded, uploadedFiles }: PdfUploaderProps)
         error: error instanceof Error ? error.message : 'Upload failed',
       })
 
-      // Reset error after a delay
       setTimeout(() => {
         setUploadProgress(null)
       }, 3000)
     }
-  }, [onFileUploaded])
+  }, [onFileUploaded, onRefreshFileList])
 
   const handleDragOver = useCallback((e: React.DragEvent) => {
     e.preventDefault()
@@ -193,38 +193,49 @@ export function PdfUploader({ onFileUploaded, uploadedFiles }: PdfUploaderProps)
         </CardContent>
       </Card>
 
-      {uploadedFiles.length > 0 && (
+      {(fileList.length > 0 || loadingFiles) && (
         <Card>
           <CardHeader>
-            <CardTitle>Uploaded Files</CardTitle>
+            <CardTitle>PDF Files</CardTitle>
             <CardDescription>
-              Click on a file to view it
+              {loadingFiles ? 'Loading...' : 'Click a file to view it'}
             </CardDescription>
           </CardHeader>
           <CardContent>
-            <div className="space-y-2">
-              {uploadedFiles.map((file) => (
-                <div key={file.id}>
-                  <button
-                    onClick={() => window.dispatchEvent(new CustomEvent('select-pdf', { detail: file }))}
-                    className="w-full flex items-center justify-between p-3 rounded-lg hover:bg-accent transition-colors text-left"
-                  >
-                    <div className="flex items-center gap-3">
-                      <FileText className="h-5 w-5 text-muted-foreground" />
-                      <div>
-                        <p className="font-medium">{file.name}</p>
-                        <p className="text-sm text-muted-foreground">
-                          {formatFileSize(file.size)} • {new Date(file.uploadedAt).toLocaleDateString()}
-                        </p>
+            {loadingFiles && fileList.length === 0 ? (
+              <div className="flex items-center justify-center py-8 text-muted-foreground">
+                <Loader2 className="h-6 w-6 animate-spin mr-2" />
+                Loading files...
+              </div>
+            ) : fileList.length === 0 ? (
+              <p className="py-6 text-center text-sm text-muted-foreground">
+                No PDFs in uploads yet. Upload one above.
+              </p>
+            ) : (
+              <div className="space-y-2">
+                {fileList.map((file) => (
+                  <div key={file.id}>
+                    <button
+                      onClick={() => window.dispatchEvent(new CustomEvent('select-pdf', { detail: file }))}
+                      className="w-full flex items-center justify-between p-3 rounded-lg hover:bg-accent transition-colors text-left"
+                    >
+                      <div className="flex items-center gap-3">
+                        <FileText className="h-5 w-5 text-muted-foreground shrink-0" />
+                        <div className="min-w-0">
+                          <p className="font-medium truncate">{file.name}</p>
+                          <p className="text-sm text-muted-foreground">
+                            {formatFileSize(file.size)} • {new Date(file.uploadedAt).toLocaleDateString()}
+                          </p>
+                        </div>
                       </div>
-                    </div>
-                  </button>
-                  {uploadedFiles.indexOf(file) < uploadedFiles.length - 1 && (
-                    <Separator className="my-2" />
-                  )}
-                </div>
-              ))}
-            </div>
+                    </button>
+                    {fileList.indexOf(file) < fileList.length - 1 && (
+                      <Separator className="my-2" />
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
           </CardContent>
         </Card>
       )}

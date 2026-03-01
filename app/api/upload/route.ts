@@ -54,7 +54,7 @@ export async function POST(request: NextRequest) {
       file: {
         id: filename.replace('.pdf', ''),
         name: file.name,
-        url: `/uploads/${filename}`,
+        url: `/api/files/${filename}`,
         uploadedAt: new Date().toISOString(),
         size: file.size,
       },

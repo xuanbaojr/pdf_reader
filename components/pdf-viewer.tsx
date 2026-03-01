@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useCallback, useEffect } from 'react'
+import { useState, useCallback, useEffect, useRef } from 'react'
 import { Document, Page, pdfjs } from 'react-pdf'
 import 'react-pdf/dist/Page/TextLayer.css'
 import { ChevronLeft, ChevronRight, ZoomIn, ZoomOut, X, Loader2 } from 'lucide-react'
@@ -8,7 +8,10 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Separator } from '@/components/ui/separator'
-import { UploadedFile } from '@/types/pdf'
+import { UploadedFile, TextHighlight, HighlightColor } from '@/types/pdf'
+import { HighlightColorPicker } from './highlight-color-picker'
+import { HighlightOverlay } from './highlight-overlay'
+import { saveHighlight, getHighlights, deleteHighlight } from '@/lib/highlight-storage'
 
 // Set up PDF.js worker - must match pdfjs.version to avoid API/Worker version mismatch
 if (typeof window !== 'undefined') {
@@ -29,11 +32,35 @@ export function PdfViewer({ file, onClose }: PdfViewerProps) {
   const [isLoading, setIsLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
 
+  // Highlight state - store selection data (not live Selection) since browser clears it on mousedown
+  const [highlights, setHighlights] = useState<TextHighlight[]>([])
+  const [colorPicker, setColorPicker] = useState<{
+    visible: boolean
+    x: number
+    y: number
+    selectionData: { text: string; rects: Array<{ top: number; left: number; width: number; height: number }> } | null
+  }>({
+    visible: false,
+    x: 0,
+    y: 0,
+    selectionData: null
+  })
+  const containerRef = useRef<HTMLDivElement>(null)
+  // Ref keeps selection data for color click - avoids stale closure when button is clicked
+  const selectionDataRef = useRef<{ text: string; rects: Array<{ top: number; left: number; width: number; height: number }> } | null>(null)
+
   useEffect(() => {
     setCurrentPage(1)
     setZoom(1)
     setIsLoading(true)
     setError(null)
+    // Load highlights for the new file
+    if (file) {
+      const loadedHighlights = getHighlights(file.id)
+      setHighlights(loadedHighlights)
+    } else {
+      setHighlights([])
+    }
   }, [file])
 
   const onDocumentLoadSuccess = useCallback(({ numPages }: { numPages: number }) => {
@@ -55,6 +82,135 @@ export function PdfViewer({ file, onClose }: PdfViewerProps) {
   const changeZoom = useCallback((newZoom: number | string) => {
     setZoom(typeof newZoom === 'string' ? parseFloat(newZoom) : newZoom)
   }, [])
+
+  // Hide color picker when clicking outside (exclude color picker buttons so their click can fire)
+  useEffect(() => {
+    const handleClickOutside = (event: MouseEvent) => {
+      if (!colorPicker.visible) return
+      // Don't close if click is inside the color picker - allows color button click to fire
+      if ((event.target as Element)?.closest('[data-highlight-color-picker]')) return
+      selectionDataRef.current = null
+      setColorPicker(prev => ({ ...prev, visible: false, selectionData: null }))
+    }
+
+    if (colorPicker.visible) {
+      document.addEventListener('mousedown', handleClickOutside)
+      return () => document.removeEventListener('mousedown', handleClickOutside)
+    }
+  }, [colorPicker.visible])
+
+  // Handle text selection
+  const handleTextSelection = useCallback(() => {
+    if (!file) return
+
+    const selection = window.getSelection()
+    if (!selection || selection.rangeCount === 0 || selection.isCollapsed) {
+      return
+    }
+
+    const range = selection.getRangeAt(0)
+    const text = selection.toString().trim()
+
+    if (!text) return
+
+    // Check if selection is within a PDF text layer
+    const container = containerRef.current
+    if (!container) return
+
+    const textLayer = container.querySelector('.react-pdf__Page__textContent')
+    if (!textLayer || !textLayer.contains(range.commonAncestorContainer)) {
+      return
+    }
+
+    // Get the position for the color picker
+    const rects = range.getClientRects()
+    if (rects.length === 0) return
+
+    const firstRect = rects[0]
+    const layerRect = textLayer.getBoundingClientRect()
+
+    // Capture rect data now - browser clears selection on mousedown when user clicks color
+    const highlightRects: Array<{ top: number; left: number; width: number; height: number }> = []
+    for (let i = 0; i < rects.length; i++) {
+      const rect = rects[i]
+      highlightRects.push({
+        top: ((rect.top - layerRect.top) / layerRect.height) * 100,
+        left: ((rect.left - layerRect.left) / layerRect.width) * 100,
+        width: (rect.width / layerRect.width) * 100,
+        height: (rect.height / layerRect.height) * 100
+      })
+    }
+
+    // Use viewport coordinates for fixed-position color picker
+    const data = { text, rects: highlightRects }
+    selectionDataRef.current = data
+    setColorPicker({
+      visible: true,
+      x: firstRect.left + firstRect.width / 2 - 60, // Center the picker
+      y: firstRect.bottom + 8,
+      selectionData: data
+    })
+  }, [file])
+
+  // Handle color selection - read from ref so we always have latest data (avoids stale closure on click)
+  const handleColorSelect = useCallback((color: HighlightColor) => {
+    if (!file) return
+
+    const selectionData = selectionDataRef.current
+    if (!selectionData?.text) {
+      setColorPicker(prev => ({ ...prev, visible: false, selectionData: null }))
+      return
+    }
+
+    const { text, rects: highlightRects } = selectionData
+
+    // Add page dimensions to rects for storage
+    const container = containerRef.current
+    const textLayer = container?.querySelector('.react-pdf__Page__textContent')
+    const layerRect = textLayer?.getBoundingClientRect()
+    if (!layerRect) {
+      selectionDataRef.current = null
+      setColorPicker(prev => ({ ...prev, visible: false, selectionData: null }))
+      return
+    }
+
+    const rectsWithDims = highlightRects.map(r => ({
+      ...r,
+      pageHeight: layerRect.height,
+      pageWidth: layerRect.width
+    }))
+
+    // Create highlight
+    const newHighlight: TextHighlight = {
+      id: `${file.id}-${currentPage}-${Date.now()}`,
+      fileId: file.id,
+      pageNumber: currentPage,
+      text,
+      color,
+      rects: rectsWithDims,
+      createdAt: new Date()
+    }
+
+    // Save to localStorage and state
+    saveHighlight(file.id, newHighlight)
+    setHighlights(prev => [...prev, newHighlight])
+
+    // Clear ref, selection and hide color picker
+    selectionDataRef.current = null
+    window.getSelection()?.removeAllRanges()
+    setColorPicker(prev => ({ ...prev, visible: false, selectionData: null }))
+  }, [file, currentPage])
+
+  // Handle highlight deletion
+  const handleDeleteHighlight = useCallback((highlightId: string) => {
+    if (!file) return
+
+    deleteHighlight(file.id, highlightId)
+    setHighlights(prev => prev.filter(h => h.id !== highlightId))
+  }, [file])
+
+  // Get highlights for current page
+  const currentPageHighlights = highlights.filter(h => h.pageNumber === currentPage)
 
   if (!file) {
     return (
@@ -138,7 +294,7 @@ export function PdfViewer({ file, onClose }: PdfViewerProps) {
 
       <Separator />
 
-      <CardContent className="flex-1 overflow-auto p-6 relative">
+      <CardContent className="flex-1 overflow-auto p-6 relative" onMouseUp={handleTextSelection}>
         {error && (
           <div className="h-full flex items-center justify-center">
             <div className="text-center">
@@ -160,7 +316,7 @@ export function PdfViewer({ file, onClose }: PdfViewerProps) {
                 </div>
               </div>
             )}
-            <div className="flex justify-center">
+            <div className="flex justify-center" ref={containerRef}>
               <Document
                 file={file.url}
                 onLoadSuccess={onDocumentLoadSuccess}
@@ -175,12 +331,26 @@ export function PdfViewer({ file, onClose }: PdfViewerProps) {
                   renderTextLayer={true}
                   renderAnnotationLayer={false}
                   className="shadow-lg"
-                />
+                >
+                  <HighlightOverlay
+                    highlights={currentPageHighlights}
+                    zoom={zoom}
+                    onDelete={handleDeleteHighlight}
+                  />
+                </Page>
               </Document>
             </div>
           </>
         )}
       </CardContent>
+
+      {colorPicker.visible && (
+        <HighlightColorPicker
+          position={{ x: colorPicker.x, y: colorPicker.y }}
+          onColorSelect={handleColorSelect}
+          onClose={() => setColorPicker(prev => ({ ...prev, visible: false }))}
+        />
+      )}
     </Card>
   )
 }

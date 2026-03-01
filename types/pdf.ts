@@ -12,3 +12,15 @@ export interface UploadProgress {
   status: 'uploading' | 'success' | 'error';
   error?: string;
 }
+
+export type HighlightColor = 'red' | 'yellow' | 'green'
+
+export interface TextHighlight {
+  id: string
+  fileId: string
+  pageNumber: number
+  text: string
+  color: HighlightColor
+  rects: Array<{ top: number; left: number; width: number; height: number; pageHeight: number; pageWidth: number }>
+  createdAt: Date
+}
