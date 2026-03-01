@@ -12,6 +12,7 @@ import { UploadedFile, TextHighlight, HighlightColor, PdfNote } from '@/types/pd
 import { HighlightColorPicker } from './highlight-color-picker'
 import { HighlightOverlay } from './highlight-overlay'
 import { NotesOverlay } from './notes-overlay'
+import { ReadingClock } from './reading-clock'
 import { saveHighlight, getHighlights, deleteHighlight } from '@/lib/highlight-storage'
 import { getNotes, saveNote, deleteNote } from '@/lib/note-storage'
 
@@ -366,6 +367,7 @@ export function PdfViewer({ file, onClose }: PdfViewerProps) {
               </div>
             )}
             <div className="flex justify-center relative" ref={containerRef}>
+              <ReadingClock fileId={file?.id ?? null} />
               <Document
                 file={file.url}
                 onLoadSuccess={onDocumentLoadSuccess}
