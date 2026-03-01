@@ -57,3 +57,8 @@
     @apply bg-background text-foreground;
   }
 }
+
+/* When in highlight mode, force highlighter cursor on text layer too */
+.cursor-highlighter-pen * {
+  cursor: inherit !important;
+}

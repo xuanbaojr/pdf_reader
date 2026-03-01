@@ -3,7 +3,7 @@
 import { useState, useCallback, useEffect, useRef } from 'react'
 import { Document, Page, pdfjs } from 'react-pdf'
 import 'react-pdf/dist/Page/TextLayer.css'
-import { ChevronLeft, ChevronRight, ZoomIn, ZoomOut, X, Loader2 } from 'lucide-react'
+import { ChevronLeft, ChevronRight, ZoomIn, ZoomOut, X, Loader2, Maximize2, Minimize2, Highlighter } from 'lucide-react'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
@@ -13,8 +13,9 @@ import { HighlightColorPicker } from './highlight-color-picker'
 import { HighlightOverlay } from './highlight-overlay'
 import { NotesOverlay } from './notes-overlay'
 import { ReadingClock } from './reading-clock'
-import { saveHighlight, getHighlights, deleteHighlight } from '@/lib/highlight-storage'
+import { saveHighlight, getHighlights, deleteHighlight, updateHighlightColor } from '@/lib/highlight-storage'
 import { getNotes, saveNote, deleteNote } from '@/lib/note-storage'
+import { getSelectedFont, saveSelectedFont, FONT_OPTIONS, getFontFamily, type FontValue } from '@/lib/font-storage'
 
 // Set up PDF.js worker - must match pdfjs.version to avoid API/Worker version mismatch
 if (typeof window !== 'undefined') {
@@ -49,6 +50,13 @@ export function PdfViewer({ file, onClose }: PdfViewerProps) {
     selectionData: null
   })
   const containerRef = useRef<HTMLDivElement>(null)
+  const fullscreenRef = useRef<HTMLDivElement>(null)
+  const [isFullscreen, setIsFullscreen] = useState(false)
+  const [selectedFont, setSelectedFont] = useState<FontValue>(() => getSelectedFont())
+  const [activeHighlightColor, setActiveHighlightColor] = useState<HighlightColor | null>(null)
+  const drawPathRef = useRef<Array<{ top: number; left: number }>>([])
+  const isDrawingRef = useRef(false)
+  const [drawingPreview, setDrawingPreview] = useState<Array<{ top: number; left: number }> | null>(null)
   // Ref keeps selection data for color click - avoids stale closure when button is clicked
   const selectionDataRef = useRef<{ text: string; rects: Array<{ top: number; left: number; width: number; height: number }> } | null>(null)
 
@@ -92,6 +100,28 @@ export function PdfViewer({ file, onClose }: PdfViewerProps) {
     setZoom(typeof newZoom === 'string' ? parseFloat(newZoom) : newZoom)
   }, [])
 
+  const handleFontChange = useCallback((value: string) => {
+    const font = value as FontValue
+    setSelectedFont(font)
+    saveSelectedFont(font)
+  }, [])
+
+  const toggleFullscreen = useCallback(() => {
+    const el = fullscreenRef.current
+    if (!el) return
+    if (!document.fullscreenElement) {
+      el.requestFullscreen?.().then(() => setIsFullscreen(true)).catch(() => {})
+    } else {
+      document.exitFullscreen?.().then(() => setIsFullscreen(false)).catch(() => {})
+    }
+  }, [])
+
+  useEffect(() => {
+    const onFullscreenChange = () => setIsFullscreen(!!document.fullscreenElement && document.fullscreenElement === fullscreenRef.current)
+    document.addEventListener('fullscreenchange', onFullscreenChange)
+    return () => document.removeEventListener('fullscreenchange', onFullscreenChange)
+  }, [])
+
   // Hide color picker when clicking outside (exclude color picker buttons so their click can fire)
   useEffect(() => {
     const handleClickOutside = (event: MouseEvent) => {
@@ -108,10 +138,10 @@ export function PdfViewer({ file, onClose }: PdfViewerProps) {
     }
   }, [colorPicker.visible])
 
-  // Handle text selection (highlight only; note creation is on double-click)
+  // Handle text selection (highlight only; note creation is on double-click) - disabled when in draw mode
   const handleMouseUp = useCallback(
     (e: React.MouseEvent) => {
-      if (!file) return
+      if (!file || activeHighlightColor) return
 
       const selection = window.getSelection()
       const hasSelection =
@@ -149,7 +179,7 @@ export function PdfViewer({ file, onClose }: PdfViewerProps) {
         selectionData: data,
       })
     },
-    [file]
+    [file, activeHighlightColor]
   )
 
   // Create note on double-click (on the page or in the side margins)
@@ -240,6 +270,117 @@ export function PdfViewer({ file, onClose }: PdfViewerProps) {
     setHighlights(prev => prev.filter(h => h.id !== highlightId))
   }, [file])
 
+  const handleChangeHighlightColor = useCallback((highlightId: string, color: HighlightColor) => {
+    if (!file) return
+    updateHighlightColor(file.id, highlightId, color)
+    setHighlights(prev => prev.map(h => (h.id === highlightId ? { ...h, color } : h)))
+  }, [file])
+
+  // Freehand highlight: mousedown → mousemove (path) → mouseup (save)
+  const handleDrawMouseDown = useCallback(
+    (e: React.MouseEvent) => {
+      if (!file || !activeHighlightColor || e.button !== 0) return
+      if ((e.target as Element)?.closest?.('[data-note-editor]') || (e.target as Element)?.closest?.('[data-note-content]')) return
+
+      const pageEl = containerRef.current?.querySelector('.react-pdf__Page')
+      if (!pageEl || !pageEl.contains(e.target as Node)) return
+
+      e.preventDefault()
+      window.getSelection()?.removeAllRanges()
+
+      const layerEl = containerRef.current?.querySelector('.react-pdf__Page__textContent') as HTMLElement | null
+      const rect = (layerEl || pageEl).getBoundingClientRect()
+      const top = ((e.clientY - rect.top) / rect.height) * 100
+      const left = ((e.clientX - rect.left) / rect.width) * 100
+      drawPathRef.current = [{ top, left }]
+      isDrawingRef.current = true
+    },
+    [file, activeHighlightColor]
+  )
+
+  useEffect(() => {
+    if (!activeHighlightColor) return
+
+    const handleMouseMove = (e: MouseEvent) => {
+      if (!isDrawingRef.current || !containerRef.current) return
+      const pageEl = containerRef.current.querySelector('.react-pdf__Page')
+      if (!pageEl) return
+      const layerEl = containerRef.current.querySelector('.react-pdf__Page__textContent') as HTMLElement | null
+      const rect = (layerEl || pageEl).getBoundingClientRect()
+      const top = ((e.clientY - rect.top) / rect.height) * 100
+      const left = ((e.clientX - rect.left) / rect.width) * 100
+      const last = drawPathRef.current[drawPathRef.current.length - 1]
+      if (last && Math.abs(last.top - top) < 0.15 && Math.abs(last.left - left) < 0.15) return // lighter throttle for smoother stroke
+      drawPathRef.current.push({ top, left })
+      setDrawingPreview([...drawPathRef.current])
+    }
+
+    const handleMouseUp = (e: MouseEvent) => {
+      if (e.button !== 0 || !isDrawingRef.current || !file || !activeHighlightColor) return
+      isDrawingRef.current = false
+      setDrawingPreview(null)
+      const path = drawPathRef.current
+      drawPathRef.current = []
+      if (path.length < 2) return
+
+      const pageEl = containerRef.current?.querySelector('.react-pdf__Page')
+      if (!pageEl) return
+      const layerEl = containerRef.current?.querySelector('.react-pdf__Page__textContent') as HTMLElement | null
+      const rect = (layerEl || pageEl).getBoundingClientRect()
+      const brushW = 3.5
+      const brushH = 1.2
+      // Interpolate between points for smoother continuous stroke (no gaps)
+      const step = 0.5
+      const densePath: Array<{ top: number; left: number }> = []
+      for (let i = 0; i < path.length - 1; i++) {
+        const a = path[i]
+        const b = path[i + 1]
+        densePath.push(a)
+        const dist = Math.hypot(b.left - a.left, b.top - a.top)
+        const n = Math.max(1, Math.ceil(dist / step))
+        for (let j = 1; j < n; j++) {
+          const t = j / n
+          densePath.push({
+            top: a.top + (b.top - a.top) * t,
+            left: a.left + (b.left - a.left) * t,
+          })
+        }
+      }
+      densePath.push(path[path.length - 1])
+      const rects = densePath.map(({ top, left }) => ({
+        top: Math.max(0, top - brushH / 2),
+        left: Math.max(0, left - brushW / 2),
+        width: brushW,
+        height: brushH,
+        pageHeight: rect.height,
+        pageWidth: rect.width,
+      }))
+      const newHighlight: TextHighlight = {
+        id: `${file.id}-${currentPage}-${Date.now()}`,
+        fileId: file.id,
+        pageNumber: currentPage,
+        text: '',
+        color: activeHighlightColor,
+        rects,
+        createdAt: new Date(),
+      }
+      saveHighlight(file.id, newHighlight)
+      setHighlights(prev => [...prev, newHighlight])
+    }
+
+    document.addEventListener('mousemove', handleMouseMove)
+    document.addEventListener('mouseup', handleMouseUp)
+    return () => {
+      document.removeEventListener('mousemove', handleMouseMove)
+      document.removeEventListener('mouseup', handleMouseUp)
+    }
+  }, [activeHighlightColor, file, currentPage])
+
+  // Clear browser selection when entering highlight mode so default blue highlight doesn't show
+  useEffect(() => {
+    if (activeHighlightColor) window.getSelection()?.removeAllRanges()
+  }, [activeHighlightColor])
+
   // Get highlights for current page
   const currentPageHighlights = highlights.filter(h => h.pageNumber === currentPage)
   const currentPageNotes = notes.filter(n => n.pageNumber === currentPage)
@@ -273,7 +414,11 @@ export function PdfViewer({ file, onClose }: PdfViewerProps) {
   }
 
   return (
-    <Card className="h-full flex flex-col">
+    <div
+      ref={fullscreenRef}
+      className={`h-full flex flex-col ${isFullscreen ? 'min-h-screen bg-background' : ''}`}
+    >
+    <Card className="h-full flex flex-col flex-1 min-h-0">
       <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-4">
         <div className="flex items-center gap-2 flex-1 min-w-0">
           <CardTitle className="truncate">{file.name}</CardTitle>
@@ -340,11 +485,95 @@ export function PdfViewer({ file, onClose }: PdfViewerProps) {
         >
           <ZoomIn className="h-4 w-4" />
         </Button>
+
+        <Button
+          variant="outline"
+          size="icon"
+          onClick={toggleFullscreen}
+          title={isFullscreen ? 'Exit full screen' : 'Full screen'}
+          aria-label={isFullscreen ? 'Exit full screen' : 'Full screen'}
+        >
+          {isFullscreen ? <Minimize2 className="h-4 w-4" /> : <Maximize2 className="h-4 w-4" />}
+        </Button>
+
+        <Separator orientation="vertical" className="h-6 mx-2" />
+
+        {/* Highlight mode: 3 highlight pens (Red, Yellow, Green) */}
+        {(['red', 'yellow', 'green'] as const).map((color) => (
+          <Button
+            key={color}
+            variant={activeHighlightColor === color ? 'default' : 'outline'}
+            size="icon"
+            onClick={() => setActiveHighlightColor((c) => (c === color ? null : color))}
+            title={activeHighlightColor === color ? `Exit highlight (${color})` : `Highlight ${color}`}
+            aria-pressed={activeHighlightColor === color}
+            className={
+              activeHighlightColor === color
+                ? color === 'red'
+                  ? 'bg-red-500 hover:bg-red-600 text-red-950 border-red-600'
+                  : color === 'yellow'
+                    ? 'bg-yellow-500 hover:bg-yellow-600 text-yellow-950 border-yellow-600'
+                    : 'bg-green-500 hover:bg-green-600 text-green-950 border-green-600'
+                : ''
+            }
+          >
+            <Highlighter
+              className={`h-4 w-4 ${
+                activeHighlightColor !== color
+                  ? color === 'red'
+                    ? 'text-red-500'
+                    : color === 'yellow'
+                      ? 'text-yellow-500'
+                      : 'text-green-500'
+                  : ''
+              }`}
+            />
+          </Button>
+        ))}
+        {activeHighlightColor && (
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => setActiveHighlightColor(null)}
+            title="Return to normal mode"
+            aria-label="Return to normal mode"
+            className="ml-1"
+          >
+            Normal
+          </Button>
+        )}
+
+        <Separator orientation="vertical" className="h-6 mx-2" />
+
+        <Select value={selectedFont} onValueChange={handleFontChange}>
+          <SelectTrigger className="w-[140px]" title="Font">
+            <SelectValue placeholder="Font" />
+          </SelectTrigger>
+          <SelectContent>
+            {FONT_OPTIONS.map((f) => (
+              <SelectItem key={f.value} value={f.value}>
+                <span style={{ fontFamily: f.fontFamily }}>{f.label}</span>
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
       </div>
 
       <Separator />
 
-      <CardContent className="flex-1 overflow-auto p-6 relative" onMouseUp={handleMouseUp} onDoubleClick={handleDoubleClick}>
+      <CardContent
+        className={`flex-1 overflow-auto p-6 relative ${activeHighlightColor ? 'select-none' : ''}`}
+        style={
+          activeHighlightColor
+            ? {
+                cursor: `url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24'%3E%3Crect x='9' y='4' width='6' height='16' rx='1' fill='%23facc15' opacity='0.95'/%3E%3C/svg%3E") 12 20, crosshair`,
+              }
+            : undefined
+        }
+        onMouseUp={handleMouseUp}
+        onMouseDown={handleDrawMouseDown}
+        onDoubleClick={handleDoubleClick}
+      >
         {error && (
           <div className="h-full flex items-center justify-center">
             <div className="text-center">
@@ -366,7 +595,18 @@ export function PdfViewer({ file, onClose }: PdfViewerProps) {
                 </div>
               </div>
             )}
-            <div className="flex justify-center relative" ref={containerRef}>
+            <div
+              className={`flex justify-center relative ${activeHighlightColor ? 'cursor-highlighter-pen' : ''}`}
+              ref={containerRef}
+              style={{
+                fontFamily: getFontFamily(selectedFont),
+                ...(activeHighlightColor
+                  ? {
+                      cursor: `url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24'%3E%3Crect x='9' y='4' width='6' height='16' rx='1' fill='%23facc15' opacity='0.95'/%3E%3C/svg%3E") 12 20, crosshair`,
+                    }
+                  : {}),
+              }}
+            >
               <ReadingClock fileId={file?.id ?? null} />
               <Document
                 file={file.url}
@@ -387,7 +627,30 @@ export function PdfViewer({ file, onClose }: PdfViewerProps) {
                     highlights={currentPageHighlights}
                     zoom={zoom}
                     onDelete={handleDeleteHighlight}
+                    onChangeColor={handleChangeHighlightColor}
                   />
+                  {drawingPreview && activeHighlightColor && (
+                    <div className="absolute inset-0 pointer-events-none z-[6]">
+                      {drawingPreview.map((pt, i) => (
+                        <div
+                          key={i}
+                          className="absolute"
+                          style={{
+                            top: `${Math.max(0, pt.top - 0.6)}%`,
+                            left: `${Math.max(0, pt.left - 1.75)}%`,
+                            width: '3.5%',
+                            height: '1.2%',
+                            backgroundColor:
+                              activeHighlightColor === 'red'
+                                ? 'rgba(239, 68, 68, 0.07)'
+                                : activeHighlightColor === 'yellow'
+                                  ? 'rgba(234, 179, 8, 0.07)'
+                                  : 'rgba(34, 197, 94, 0.07)',
+                          }}
+                        />
+                      ))}
+                    </div>
+                  )}
                 </Page>
               </Document>
               <NotesOverlay
@@ -396,6 +659,7 @@ export function PdfViewer({ file, onClose }: PdfViewerProps) {
                 onDelete={handleDeleteNote}
                 openNoteId={openNoteIdAfterCreate}
                 onClearOpenNoteId={() => setOpenNoteIdAfterCreate(null)}
+                fontFamily={getFontFamily(selectedFont)}
               />
             </div>
           </>
@@ -410,5 +674,6 @@ export function PdfViewer({ file, onClose }: PdfViewerProps) {
         />
       )}
     </Card>
+    </div>
   )
 }

@@ -11,7 +11,9 @@ interface HighlightColorPickerProps {
 const COLORS: { color: HighlightColor; bgClass: string; borderClass: string }[] = [
   { color: 'red', bgClass: 'bg-red-500', borderClass: 'hover:border-red-400' },
   { color: 'yellow', bgClass: 'bg-yellow-500', borderClass: 'hover:border-yellow-400' },
-  { color: 'green', bgClass: 'bg-green-500', borderClass: 'hover:border-green-400' }
+  { color: 'green', bgClass: 'bg-green-500', borderClass: 'hover:border-green-400' },
+  { color: 'blue', bgClass: 'bg-blue-500', borderClass: 'hover:border-blue-400' },
+  { color: 'pink', bgClass: 'bg-pink-500', borderClass: 'hover:border-pink-400' }
 ]
 
 export function HighlightColorPicker({ position, onColorSelect, onClose }: HighlightColorPickerProps) {

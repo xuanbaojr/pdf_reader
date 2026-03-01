@@ -1,4 +1,4 @@
-import { TextHighlight } from '@/types/pdf'
+import { TextHighlight, HighlightColor } from '@/types/pdf'
 
 const STORAGE_KEY_PREFIX = 'pdf-highlights:'
 
@@ -33,6 +33,15 @@ export function deleteHighlight(fileId: string, highlightId: string): void {
   const existing = getHighlights(fileId)
   const filtered = existing.filter(h => h.id !== highlightId)
   localStorage.setItem(key, JSON.stringify(filtered))
+}
+
+export function updateHighlightColor(fileId: string, highlightId: string, color: HighlightColor): void {
+  const key = getStorageKey(fileId)
+  const existing = getHighlights(fileId)
+  const index = existing.findIndex(h => h.id === highlightId)
+  if (index < 0) return
+  existing[index] = { ...existing[index], color }
+  localStorage.setItem(key, JSON.stringify(existing))
 }
 
 export function clearFileHighlights(fileId: string): void {

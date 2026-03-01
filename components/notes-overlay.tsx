@@ -11,6 +11,7 @@ interface NotesOverlayProps {
   onDelete: (noteId: string) => void
   openNoteId?: string | null
   onClearOpenNoteId?: () => void
+  fontFamily?: string
 }
 
 function formatSavedDate(d: Date): string {
@@ -21,7 +22,7 @@ function formatSavedDate(d: Date): string {
   return `${month}/${day}/${year}, ${time}`
 }
 
-export function NotesOverlay({ notes, onSave, onDelete, openNoteId, onClearOpenNoteId }: NotesOverlayProps) {
+export function NotesOverlay({ notes, onSave, onDelete, openNoteId, onClearOpenNoteId, fontFamily }: NotesOverlayProps) {
   const [editingNoteId, setEditingNoteId] = useState<string | null>(null)
   const [editingSubsectionId, setEditingSubsectionId] = useState<string | null>(null)
   const [editContent, setEditContent] = useState('')
@@ -126,6 +127,7 @@ export function NotesOverlay({ notes, onSave, onDelete, openNoteId, onClearOpenN
                 onClick={() => handleOpenNote(note)}
                 onKeyDown={(e) => e.key === 'Enter' && handleOpenNote(note)}
                 className="min-w-[200px] max-w-[320px] bg-background border rounded-lg shadow-md p-3 z-[25] pointer-events-auto cursor-pointer hover:ring-2 hover:ring-primary/50 text-left"
+                style={fontFamily ? { fontFamily } : undefined}
               >
                 {hasContent ? (
                   <>
@@ -157,6 +159,7 @@ export function NotesOverlay({ notes, onSave, onDelete, openNoteId, onClearOpenN
                 data-note-editor
                 className="min-w-[240px] max-w-[360px] bg-background border rounded-lg shadow-lg p-3 z-[30] pointer-events-auto"
                 onClick={(e) => e.stopPropagation()}
+                style={fontFamily ? { fontFamily } : undefined}
               >
                 <div className="space-y-3 max-h-[50vh] overflow-y-auto">
                   {note.subsections.map((sub) => {

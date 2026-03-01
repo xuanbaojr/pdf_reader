@@ -13,7 +13,7 @@ export interface UploadProgress {
   error?: string;
 }
 
-export type HighlightColor = 'red' | 'yellow' | 'green'
+export type HighlightColor = 'red' | 'yellow' | 'green' | 'blue' | 'pink'
 
 export interface TextHighlight {
   id: string
