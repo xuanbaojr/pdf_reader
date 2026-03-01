@@ -8,10 +8,12 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Separator } from '@/components/ui/separator'
-import { UploadedFile, TextHighlight, HighlightColor } from '@/types/pdf'
+import { UploadedFile, TextHighlight, HighlightColor, PdfNote } from '@/types/pdf'
 import { HighlightColorPicker } from './highlight-color-picker'
 import { HighlightOverlay } from './highlight-overlay'
+import { NotesOverlay } from './notes-overlay'
 import { saveHighlight, getHighlights, deleteHighlight } from '@/lib/highlight-storage'
+import { getNotes, saveNote, deleteNote } from '@/lib/note-storage'
 
 // Set up PDF.js worker - must match pdfjs.version to avoid API/Worker version mismatch
 if (typeof window !== 'undefined') {
@@ -49,17 +51,23 @@ export function PdfViewer({ file, onClose }: PdfViewerProps) {
   // Ref keeps selection data for color click - avoids stale closure when button is clicked
   const selectionDataRef = useRef<{ text: string; rects: Array<{ top: number; left: number; width: number; height: number }> } | null>(null)
 
+  // Notes state
+  const [notes, setNotes] = useState<PdfNote[]>([])
+  const [openNoteIdAfterCreate, setOpenNoteIdAfterCreate] = useState<string | null>(null)
+
   useEffect(() => {
     setCurrentPage(1)
     setZoom(1)
     setIsLoading(true)
     setError(null)
-    // Load highlights for the new file
     if (file) {
       const loadedHighlights = getHighlights(file.id)
       setHighlights(loadedHighlights)
+      const loadedNotes = getNotes(file.id)
+      setNotes(loadedNotes)
     } else {
       setHighlights([])
+      setNotes([])
     }
   }, [file])
 
@@ -99,58 +107,80 @@ export function PdfViewer({ file, onClose }: PdfViewerProps) {
     }
   }, [colorPicker.visible])
 
-  // Handle text selection
-  const handleTextSelection = useCallback(() => {
-    if (!file) return
+  // Handle text selection (highlight only; note creation is on double-click)
+  const handleMouseUp = useCallback(
+    (e: React.MouseEvent) => {
+      if (!file) return
 
-    const selection = window.getSelection()
-    if (!selection || selection.rangeCount === 0 || selection.isCollapsed) {
-      return
-    }
+      const selection = window.getSelection()
+      const hasSelection =
+        selection && selection.rangeCount > 0 && !selection.isCollapsed && selection.toString().trim().length > 0
 
-    const range = selection.getRangeAt(0)
-    const text = selection.toString().trim()
+      if (!hasSelection) return
 
-    if (!text) return
-
-    // Check if selection is within a PDF text layer
-    const container = containerRef.current
-    if (!container) return
-
-    const textLayer = container.querySelector('.react-pdf__Page__textContent')
-    if (!textLayer || !textLayer.contains(range.commonAncestorContainer)) {
-      return
-    }
-
-    // Get the position for the color picker
-    const rects = range.getClientRects()
-    if (rects.length === 0) return
-
-    const firstRect = rects[0]
-    const layerRect = textLayer.getBoundingClientRect()
-
-    // Capture rect data now - browser clears selection on mousedown when user clicks color
-    const highlightRects: Array<{ top: number; left: number; width: number; height: number }> = []
-    for (let i = 0; i < rects.length; i++) {
-      const rect = rects[i]
-      highlightRects.push({
-        top: ((rect.top - layerRect.top) / layerRect.height) * 100,
-        left: ((rect.left - layerRect.left) / layerRect.width) * 100,
-        width: (rect.width / layerRect.width) * 100,
-        height: (rect.height / layerRect.height) * 100
+      // Highlight flow
+      const range = selection!.getRangeAt(0)
+      const text = selection!.toString().trim()
+      const container = containerRef.current
+      if (!container) return
+      const textLayer = container.querySelector('.react-pdf__Page__textContent')
+      if (!textLayer || !textLayer.contains(range.commonAncestorContainer)) return
+      const rects = range.getClientRects()
+      if (rects.length === 0) return
+      const firstRect = rects[0]
+      const layerRect = textLayer.getBoundingClientRect()
+      const highlightRects: Array<{ top: number; left: number; width: number; height: number }> = []
+      for (let i = 0; i < rects.length; i++) {
+        const rect = rects[i]
+        highlightRects.push({
+          top: ((rect.top - layerRect.top) / layerRect.height) * 100,
+          left: ((rect.left - layerRect.left) / layerRect.width) * 100,
+          width: (rect.width / layerRect.width) * 100,
+          height: (rect.height / layerRect.height) * 100,
+        })
+      }
+      const data = { text, rects: highlightRects }
+      selectionDataRef.current = data
+      setColorPicker({
+        visible: true,
+        x: firstRect.left + firstRect.width / 2 - 60,
+        y: firstRect.bottom + 8,
+        selectionData: data,
       })
-    }
+    },
+    [file]
+  )
 
-    // Use viewport coordinates for fixed-position color picker
-    const data = { text, rects: highlightRects }
-    selectionDataRef.current = data
-    setColorPicker({
-      visible: true,
-      x: firstRect.left + firstRect.width / 2 - 60, // Center the picker
-      y: firstRect.bottom + 8,
-      selectionData: data
-    })
-  }, [file])
+  // Create note on double-click (on the page or in the side margins)
+  const handleDoubleClick = useCallback(
+    (e: React.MouseEvent) => {
+      if (!file) return
+      if ((e.target as Element)?.closest?.('[data-highlight-color-picker]')) return
+      if ((e.target as Element)?.closest?.('[data-note-editor]')) return
+      if ((e.target as Element)?.closest?.('[data-note-content]')) return
+
+      const container = containerRef.current
+      if (!container || !container.contains(e.target as Node)) return
+
+      // Use container (includes side margins) so notes can be placed in the white space too
+      const containerRect = container.getBoundingClientRect()
+      const top = ((e.clientY - containerRect.top) / containerRect.height) * 100
+      const left = ((e.clientX - containerRect.left) / containerRect.width) * 100
+
+      const newNote: PdfNote = {
+        id: `${file.id}-${currentPage}-${Date.now()}`,
+        fileId: file.id,
+        pageNumber: currentPage,
+        subsections: [{ id: `${file.id}-${currentPage}-${Date.now()}-s0`, content: '', savedAt: new Date() }],
+        position: { top, left },
+        createdAt: new Date(),
+      }
+      saveNote(file.id, newNote)
+      setNotes((prev) => [...prev, newNote])
+      setOpenNoteIdAfterCreate(newNote.id)
+    },
+    [file, currentPage]
+  )
 
   // Handle color selection - read from ref so we always have latest data (avoids stale closure on click)
   const handleColorSelect = useCallback((color: HighlightColor) => {
@@ -211,6 +241,25 @@ export function PdfViewer({ file, onClose }: PdfViewerProps) {
 
   // Get highlights for current page
   const currentPageHighlights = highlights.filter(h => h.pageNumber === currentPage)
+  const currentPageNotes = notes.filter(n => n.pageNumber === currentPage)
+
+  const handleSaveNote = useCallback(
+    (note: PdfNote) => {
+      if (!file) return
+      saveNote(file.id, note)
+      setNotes((prev) => prev.map((n) => (n.id === note.id ? note : n)))
+    },
+    [file]
+  )
+
+  const handleDeleteNote = useCallback(
+    (noteId: string) => {
+      if (!file) return
+      deleteNote(file.id, noteId)
+      setNotes((prev) => prev.filter((n) => n.id !== noteId))
+    },
+    [file]
+  )
 
   if (!file) {
     return (
@@ -294,7 +343,7 @@ export function PdfViewer({ file, onClose }: PdfViewerProps) {
 
       <Separator />
 
-      <CardContent className="flex-1 overflow-auto p-6 relative" onMouseUp={handleTextSelection}>
+      <CardContent className="flex-1 overflow-auto p-6 relative" onMouseUp={handleMouseUp} onDoubleClick={handleDoubleClick}>
         {error && (
           <div className="h-full flex items-center justify-center">
             <div className="text-center">
@@ -316,7 +365,7 @@ export function PdfViewer({ file, onClose }: PdfViewerProps) {
                 </div>
               </div>
             )}
-            <div className="flex justify-center" ref={containerRef}>
+            <div className="flex justify-center relative" ref={containerRef}>
               <Document
                 file={file.url}
                 onLoadSuccess={onDocumentLoadSuccess}
@@ -339,6 +388,13 @@ export function PdfViewer({ file, onClose }: PdfViewerProps) {
                   />
                 </Page>
               </Document>
+              <NotesOverlay
+                notes={currentPageNotes}
+                onSave={handleSaveNote}
+                onDelete={handleDeleteNote}
+                openNoteId={openNoteIdAfterCreate}
+                onClearOpenNoteId={() => setOpenNoteIdAfterCreate(null)}
+              />
             </div>
           </>
         )}

@@ -24,3 +24,20 @@ export interface TextHighlight {
   rects: Array<{ top: number; left: number; width: number; height: number; pageHeight: number; pageWidth: number }>
   createdAt: Date
 }
+
+export interface NoteSubsection {
+  id: string
+  content: string
+  savedAt: Date
+}
+
+export interface PdfNote {
+  id: string
+  fileId: string
+  pageNumber: number
+  /** @deprecated Use subsections. Kept for migration. */
+  content?: string
+  subsections: NoteSubsection[]
+  position: { top: number; left: number } // percentages 0-100
+  createdAt: Date
+}
